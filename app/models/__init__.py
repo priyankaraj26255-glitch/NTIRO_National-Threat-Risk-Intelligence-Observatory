@@ -5,7 +5,7 @@ from app.models.source_report import SourceReport
 from app.models.role import Role
 from app.models.user import User
 from app.models.email_verification import EmailVerificationToken
-
+from app.models.audit_log import AuditLog
 __all__ = [
     "IncidentCategory",
     "State",
@@ -15,4 +15,5 @@ __all__ = [
     "Role",
     "User",
     "EmailVerificationToken",
+    "AuditLog",
 ]
