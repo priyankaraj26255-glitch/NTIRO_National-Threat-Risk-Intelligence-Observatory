@@ -2,9 +2,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.core.security import hash_password, verify_password
 from app.models import User, Role
-from app.core.security import hash_password
 from app.services.email_verification_service import add_verification_token
+from typing import Literal
 
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 def get_user_by_email(
     db: Session,
     email: str,
@@ -115,3 +116,34 @@ def authenticate_user(
     # Pending and rejected professional accounts can authenticate,
     # but authorization will restrict them to their status page.
     return user
+# -----------------------------------------
+# ADMIN USER MANAGEMENT
+# -----------------------------------------
+
+class AdminUserResponse(BaseModel):
+    """Summary of a user account for administrators."""
+
+    id: int
+    full_name: str
+    email: EmailStr
+    role_id: int
+    role: str
+    email_verified: bool
+    approval_status: str
+    account_status: Literal["active", "suspended", "disabled"]
+    created_at: datetime
+
+
+class AdminUserDetailResponse(AdminUserResponse):
+    """Detailed account information for administrators."""
+
+    approved_by: int | None
+    approved_at: datetime | None
+
+
+class AccountStatusResponse(BaseModel):
+    """Response after an administrator changes account status."""
+
+    message: str
+    user_id: int
+    account_status: Literal["active", "suspended", "disabled"]

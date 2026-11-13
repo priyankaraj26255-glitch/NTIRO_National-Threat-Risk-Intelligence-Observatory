@@ -3,6 +3,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import User, Role
+from app.services.audit_service import record_audit_event
 
 
 # -----------------------------------------
@@ -104,7 +105,7 @@ def suspend_user(
     user_id: int,
     admin_id: int,
 ) -> User:
-    """Suspend an active user account."""
+    """Suspend an active user account and record the audit event."""
 
     try:
         _validate_admin(db, admin_id)
@@ -115,7 +116,17 @@ def suspend_user(
         if user.account_status != "active":
             raise ValueError("Only active accounts can be suspended.")
 
+        old_status = user.account_status
         user.account_status = "suspended"
+
+        record_audit_event(
+            db=db,
+            actor_id=admin_id,
+            action="USER_SUSPENDED",
+            target_user_id=user.id,
+            old_values={"account_status": old_status},
+            new_values={"account_status": "suspended"},
+        )
 
         db.commit()
         db.refresh(user)
@@ -136,7 +147,7 @@ def reactivate_user(
     user_id: int,
     admin_id: int,
 ) -> User:
-    """Reactivate a suspended user account."""
+    """Reactivate a suspended account and record the audit event."""
 
     try:
         _validate_admin(db, admin_id)
@@ -149,7 +160,17 @@ def reactivate_user(
                 "Only suspended accounts can be reactivated."
             )
 
+        old_status = user.account_status
         user.account_status = "active"
+
+        record_audit_event(
+            db=db,
+            actor_id=admin_id,
+            action="USER_REACTIVATED",
+            target_user_id=user.id,
+            old_values={"account_status": old_status},
+            new_values={"account_status": "active"},
+        )
 
         db.commit()
         db.refresh(user)
@@ -170,7 +191,7 @@ def disable_user(
     user_id: int,
     admin_id: int,
 ) -> User:
-    """Disable an active or suspended user account."""
+    """Disable an account and record the audit event."""
 
     try:
         _validate_admin(db, admin_id)
@@ -183,7 +204,17 @@ def disable_user(
                 "Only active or suspended accounts can be disabled."
             )
 
+        old_status = user.account_status
         user.account_status = "disabled"
+
+        record_audit_event(
+            db=db,
+            actor_id=admin_id,
+            action="USER_DISABLED",
+            target_user_id=user.id,
+            old_values={"account_status": old_status},
+            new_values={"account_status": "disabled"},
+        )
 
         db.commit()
         db.refresh(user)

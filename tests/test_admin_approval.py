@@ -6,13 +6,17 @@ from sqlalchemy import select
 
 from app.main import app
 from app.database import SessionLocal
-from app.models import User, Role
+from app.models import User, Role, AuditLog
 from app.core.security import hash_password
 from app.core.token import create_access_token
 
 
 client = TestClient(app)
 
+
+# --------------------------------------------------
+# TEST HELPERS
+# --------------------------------------------------
 
 def create_test_user(
     role_name: str,
@@ -68,6 +72,10 @@ def set_test_jwt_environment(monkeypatch):
     monkeypatch.setenv("JWT_ALGORITHM", "HS256")
 
 
+# --------------------------------------------------
+# PENDING PROFESSIONAL LIST TEST
+# --------------------------------------------------
+
 def test_admin_can_view_pending_professionals(monkeypatch):
     set_test_jwt_environment(monkeypatch)
 
@@ -91,12 +99,19 @@ def test_admin_can_view_pending_professionals(monkeypatch):
         data = response.json()
 
         assert data["total_pending"] >= 1
-        assert any(user["id"] == user_id for user in data["users"])
+        assert any(
+            user["id"] == user_id
+            for user in data["users"]
+        )
 
     finally:
         cleanup_test_user(user_email)
         cleanup_test_user(admin_email)
 
+
+# --------------------------------------------------
+# PROFESSIONAL APPROVAL + AUDIT TEST
+# --------------------------------------------------
 
 def test_admin_can_approve_professional(monkeypatch):
     set_test_jwt_environment(monkeypatch)
@@ -125,10 +140,30 @@ def test_admin_can_approve_professional(monkeypatch):
         assert data["approved_by"] == admin_id
         assert data["approved_at"] is not None
 
+        # Verify audit record
+        with SessionLocal() as db:
+            audit = db.scalar(
+                select(AuditLog).where(
+                    AuditLog.target_user_id == user_id,
+                    AuditLog.action == "PROFESSIONAL_APPROVED",
+                )
+            )
+
+            assert audit is not None
+            assert audit.actor_id == admin_id
+            assert audit.old_values["approval_status"] == "pending"
+            assert audit.new_values["approval_status"] == "approved"
+            assert audit.new_values["approved_by"] == admin_id
+            assert audit.new_values["approved_at"] is not None
+
     finally:
         cleanup_test_user(user_email)
         cleanup_test_user(admin_email)
 
+
+# --------------------------------------------------
+# PROFESSIONAL REJECTION + AUDIT TEST
+# --------------------------------------------------
 
 def test_admin_can_reject_professional(monkeypatch):
     set_test_jwt_environment(monkeypatch)
@@ -157,10 +192,30 @@ def test_admin_can_reject_professional(monkeypatch):
         assert data["approved_by"] == admin_id
         assert data["approved_at"] is None
 
+        # Verify audit record
+        with SessionLocal() as db:
+            audit = db.scalar(
+                select(AuditLog).where(
+                    AuditLog.target_user_id == user_id,
+                    AuditLog.action == "PROFESSIONAL_REJECTED",
+                )
+            )
+
+            assert audit is not None
+            assert audit.actor_id == admin_id
+            assert audit.old_values["approval_status"] == "pending"
+            assert audit.new_values["approval_status"] == "rejected"
+            assert audit.new_values["approved_by"] == admin_id
+            assert audit.new_values["approved_at"] is None
+
     finally:
         cleanup_test_user(user_email)
         cleanup_test_user(admin_email)
 
+
+# --------------------------------------------------
+# AUTHORIZATION TESTS
+# --------------------------------------------------
 
 def test_student_cannot_access_admin_endpoint(monkeypatch):
     set_test_jwt_environment(monkeypatch)
@@ -184,6 +239,10 @@ def test_admin_endpoint_rejects_missing_token():
 
     assert response.status_code == 401
 
+
+# --------------------------------------------------
+# APPROVAL VALIDATION TESTS
+# --------------------------------------------------
 
 def test_approval_returns_404_for_nonexistent_user(monkeypatch):
     set_test_jwt_environment(monkeypatch)
@@ -285,7 +344,10 @@ def test_admin_cannot_approve_unverified_professional(
 
         assert response.status_code == 400
 
-        assert "email must be verified" in response.json()["detail"].lower()
+        assert (
+            "email must be verified"
+            in response.json()["detail"].lower()
+        )
 
     finally:
         cleanup_test_user(user_email)
@@ -313,7 +375,10 @@ def test_admin_cannot_reject_unverified_professional(
 
         assert response.status_code == 400
 
-        assert "email must be verified" in response.json()["detail"].lower()
+        assert (
+            "email must be verified"
+            in response.json()["detail"].lower()
+        )
 
     finally:
         cleanup_test_user(user_email)

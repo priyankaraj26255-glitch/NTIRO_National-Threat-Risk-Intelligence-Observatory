@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import select
 
 from app.database import SessionLocal
-from app.models import User, Role
+from app.models import User, Role, AuditLog
 from app.core.security import hash_password
 
 from app.services.User_Manag_service import (
@@ -135,6 +135,22 @@ def test_admin_can_suspend_active_user():
 
             assert user.account_status == "suspended"
 
+            audit = db.scalar(
+                select(AuditLog).where(
+                    AuditLog.target_user_id == user_id,
+                    AuditLog.action == "USER_SUSPENDED",
+                )
+            )
+
+            assert audit is not None
+            assert audit.actor_id == admin_id
+            assert audit.old_values == {
+                "account_status": "active"
+            }
+            assert audit.new_values == {
+                "account_status": "suspended"
+            }
+
     finally:
         cleanup_test_user(user_email)
         cleanup_test_user(admin_email)
@@ -179,6 +195,22 @@ def test_admin_can_reactivate_suspended_user():
 
             assert user.account_status == "active"
 
+            audit = db.scalar(
+                select(AuditLog).where(
+                    AuditLog.target_user_id == user_id,
+                    AuditLog.action == "USER_REACTIVATED",
+                )
+            )
+
+            assert audit is not None
+            assert audit.actor_id == admin_id
+            assert audit.old_values == {
+                "account_status": "suspended"
+            }
+            assert audit.new_values == {
+                "account_status": "active"
+            }
+
     finally:
         cleanup_test_user(user_email)
         cleanup_test_user(admin_email)
@@ -220,6 +252,22 @@ def test_admin_can_disable_active_user():
 
             assert user.account_status == "disabled"
 
+            audit = db.scalar(
+                select(AuditLog).where(
+                    AuditLog.target_user_id == user_id,
+                    AuditLog.action == "USER_DISABLED",
+                )
+            )
+
+            assert audit is not None
+            assert audit.actor_id == admin_id
+            assert audit.old_values == {
+                "account_status": "active"
+            }
+            assert audit.new_values == {
+                "account_status": "disabled"
+            }
+
     finally:
         cleanup_test_user(user_email)
         cleanup_test_user(admin_email)
@@ -238,6 +286,22 @@ def test_admin_can_disable_suspended_user():
             user = disable_user(db, user_id, admin_id)
 
             assert user.account_status == "disabled"
+
+            audit = db.scalar(
+                select(AuditLog).where(
+                    AuditLog.target_user_id == user_id,
+                    AuditLog.action == "USER_DISABLED",
+                )
+            )
+
+            assert audit is not None
+            assert audit.actor_id == admin_id
+            assert audit.old_values == {
+                "account_status": "suspended"
+            }
+            assert audit.new_values == {
+                "account_status": "disabled"
+            }
 
     finally:
         cleanup_test_user(user_email)
@@ -340,5 +404,60 @@ def test_unverified_admin_cannot_manage_user_accounts():
                 suspend_user(db, user_id, admin_id)
 
     finally:
+        cleanup_test_user(user_email)
+        cleanup_test_user(admin_email)
+
+# --------------------------------------------------
+# AUDIT TRANSACTION ROLLBACK TEST
+# --------------------------------------------------
+
+def test_suspend_rolls_back_when_audit_logging_fails(monkeypatch):
+    admin_email, admin_id = create_test_user("Administrator")
+    user_email, user_id = create_test_user(
+        "Student",
+        account_status="active",
+    )
+
+    def failing_audit_event(*args, **kwargs):
+        raise RuntimeError("Simulated audit database failure.")
+
+    monkeypatch.setattr(
+        "app.services.User_Manag_service.record_audit_event",
+        failing_audit_event,
+    )
+
+    try:
+        with SessionLocal() as db:
+            with pytest.raises(
+                RuntimeError,
+                match="Simulated audit database failure.",
+            ):
+                suspend_user(db, user_id, admin_id)
+
+        # Verify persisted status using a fresh database session.
+        with SessionLocal() as db:
+            user = db.get(User, user_id)
+
+            assert user is not None
+            assert user.account_status == "active"
+
+            audit = db.scalar(
+                select(AuditLog).where(
+                    AuditLog.target_user_id == user_id,
+                    AuditLog.action == "USER_SUSPENDED",
+                )
+            )
+
+            assert audit is None
+
+    finally:
+        with SessionLocal() as db:
+            # Clean up audit records if any were created.
+            db.query(AuditLog).filter(
+                AuditLog.target_user_id == user_id
+            ).delete(synchronize_session=False)
+
+            db.commit()
+
         cleanup_test_user(user_email)
         cleanup_test_user(admin_email)

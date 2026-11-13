@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import User, Role
+from app.services.audit_service import record_audit_event
 
 
 PROFESSIONAL_ROLES = {
@@ -103,7 +104,7 @@ def approve_professional(
     user_id: int,
     admin_id: int,
 ) -> User:
-    """Approve a verified professional account."""
+    """Approve a verified professional account and record the action."""
 
     try:
         _validate_admin(db, admin_id)
@@ -115,9 +116,26 @@ def approve_professional(
 
         user = _get_pending_professional(db, user_id)
 
+        old_status = user.approval_status
+
         user.approval_status = "approved"
         user.approved_by = admin_id
         user.approved_at = datetime.now(timezone.utc)
+
+        record_audit_event(
+            db=db,
+            actor_id=admin_id,
+            action="PROFESSIONAL_APPROVED",
+            target_user_id=user.id,
+            old_values={
+                "approval_status": old_status,
+            },
+            new_values={
+                "approval_status": "approved",
+                "approved_by": admin_id,
+                "approved_at": user.approved_at.isoformat(),
+            },
+        )
 
         db.commit()
         db.refresh(user)
@@ -134,7 +152,7 @@ def reject_professional(
     user_id: int,
     admin_id: int,
 ) -> User:
-    """Reject a verified professional account."""
+    """Reject a verified professional account and record the action."""
 
     try:
         _validate_admin(db, admin_id)
@@ -146,9 +164,26 @@ def reject_professional(
 
         user = _get_pending_professional(db, user_id)
 
+        old_status = user.approval_status
+
         user.approval_status = "rejected"
         user.approved_by = admin_id
         user.approved_at = None
+
+        record_audit_event(
+            db=db,
+            actor_id=admin_id,
+            action="PROFESSIONAL_REJECTED",
+            target_user_id=user.id,
+            old_values={
+                "approval_status": old_status,
+            },
+            new_values={
+                "approval_status": "rejected",
+                "approved_by": admin_id,
+                "approved_at": None,
+            },
+        )
 
         db.commit()
         db.refresh(user)
