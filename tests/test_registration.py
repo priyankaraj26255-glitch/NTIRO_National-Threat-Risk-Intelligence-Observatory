@@ -180,3 +180,55 @@ def test_user_creation_rolls_back_if_token_creation_fails(
 
     finally:
         cleanup_user(email)
+def test_professional_registration_requires_admin_approval():
+    email = f"researcher_{uuid4().hex}@example.com"
+
+    with SessionLocal() as db:
+        researcher_role_id = db.scalar(
+            select(Role.id).where(Role.name == "Researcher")
+        )
+
+    assert researcher_role_id is not None
+
+    try:
+        response = client.post(
+            "/auth/register",
+            json={
+                "full_name": "Researcher Test",
+                "email": email,
+                "password": "TestPassword123",
+                "role_id": researcher_role_id,
+            },
+        )
+
+        assert response.status_code == 201
+        assert response.json()["approval_status"] == "pending"
+
+        with SessionLocal() as db:
+            user = db.scalar(
+                select(User).where(User.email == email)
+            )
+            assert user is not None
+            assert user.approval_status == "pending"
+
+    finally:
+        cleanup_user(email)
+
+
+def test_public_registration_role_allowlist_is_enforced():
+    from app.services.user_service import (
+        get_public_registration_role,
+        PUBLIC_REGISTRATION_ROLES,
+    )
+
+    with SessionLocal() as db:
+        roles = db.scalars(select(Role)).all()
+
+        for role in roles:
+            result = get_public_registration_role(db, role.id)
+
+            if role.is_active and role.name in PUBLIC_REGISTRATION_ROLES:
+                assert result is not None
+                assert result.id == role.id
+            else:
+                assert result is None

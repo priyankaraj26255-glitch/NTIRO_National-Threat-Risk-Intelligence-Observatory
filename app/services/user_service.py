@@ -6,6 +6,16 @@ from app.services.email_verification_service import add_verification_token
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
+PUBLIC_REGISTRATION_ROLES = {
+    "Student",
+    "Researcher",
+    "Police Department",
+    "Cybersecurity Analyst",
+    "Fraud Analyst",
+    "Policy Analyst",
+    "Journalist",
+    "Smart City Planner",
+}
 def get_user_by_email(
     db: Session,
     email: str,
@@ -24,9 +34,8 @@ def get_public_registration_role(
     statement = select(Role).where(
         Role.id == role_id,
         Role.is_active.is_(True),
-        Role.name != "Administrator",
+        Role.name.in_(PUBLIC_REGISTRATION_ROLES),
     )
-
 
     return db.scalar(statement)
 def register_user(
